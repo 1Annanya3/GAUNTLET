@@ -1,36 +1,39 @@
 
 <!DOCTYPE html>
-<html>
+<html lang="en">
 <head>
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
 <title>MK-01 JARVIS</title>
 <style>
 body {
-  background:#08131e;
-  color:white;
-  font-family:Arial,sans-serif;
-  text-align:center;
-  padding:40px 15px;
+  background: #08131e;
+  color: white;
+  font-family: Arial, sans-serif;
+  text-align: center;
+  padding: 40px 15px;
 }
-h1 { color:#85dfff; font-size:23px; }
+h1 { color: #85dfff; font-size: 23px; }
 button {
-  background:#123b54;
-  color:white;
-  border:1px solid #85dfff;
-  border-radius:12px;
-  padding:18px;
-  margin:12px;
-  font-size:17px;
+  background: #123b54;
+  color: white;
+  border: 1px solid #85dfff;
+  border-radius: 12px;
+  padding: 18px;
+  margin: 12px;
+  font-size: 17px;
 }
-#status { margin-top:25px; color:#85dfff; }
+button:disabled { opacity: 0.5; }
+#status { margin-top: 25px; color: #85dfff; }
 </style>
 </head>
+
 <body>
 <h1>ANNANYA INDUSTRIES</h1>
 <p>MK-01 / JARVIS</p>
 
 <button onclick="connect()">CONNECT GAUNTLET</button>
-<button onclick="listen()">VOICE ACTIVATE</button>
+<button id="voiceButton" onclick="listen()">VOICE ACTIVATE</button>
 
 <p id="status">Disconnected</p>
 
@@ -39,22 +42,42 @@ const serviceUUID = "b4a10001-7c8d-4a92-9c34-123456789abc";
 const commandUUID = "b4a10002-7c8d-4a92-9c34-123456789abc";
 
 let characteristic;
+let busy = false;
+
 const status = document.getElementById("status");
+const voiceButton = document.getElementById("voiceButton");
 
 async function connect() {
   try {
     const device = await navigator.bluetooth.requestDevice({
-      filters: [{name:"ANNANYA-MK01"}],
-      optionalServices:[serviceUUID]
+      filters: [{ name: "ANNANYA-MK01" }],
+      optionalServices: [serviceUUID]
     });
 
     const server = await device.gatt.connect();
     const service = await server.getPrimaryService(serviceUUID);
     characteristic = await service.getCharacteristic(commandUUID);
+
     status.textContent = "Gauntlet connected";
-  } catch(e) {
+  } catch (e) {
     status.textContent = "Connection failed: " + e.message;
   }
+}
+
+function speak(message) {
+  return new Promise((resolve, reject) => {
+    const speech = new SpeechSynthesisUtterance(message);
+
+    speech.lang = "en-GB";
+    speech.rate = 0.9;
+    speech.pitch = 0.8;
+
+    speech.onend = resolve;
+    speech.onerror = () => reject(new Error("Speech playback failed"));
+
+    window.speechSynthesis.cancel();
+    window.speechSynthesis.speak(speech);
+  });
 }
 
 function listen() {
@@ -62,6 +85,8 @@ function listen() {
     status.textContent = "Connect gauntlet first";
     return;
   }
+
+  if (busy) return;
 
   const SpeechRecognition =
     window.SpeechRecognition || window.webkitSpeechRecognition;
@@ -71,47 +96,82 @@ function listen() {
     return;
   }
 
+  busy = true;
+  voiceButton.disabled = true;
+
   const recognition = new SpeechRecognition();
   recognition.lang = "en-US";
   recognition.interimResults = false;
+  recognition.continuous = false;
 
   recognition.onstart = () => {
     status.textContent = "Listening...";
   };
 
   recognition.onresult = async event => {
-    const text = event.results[0][0].transcript.toLowerCase()
-      .replace(/[.,!?]/g,"").trim();
+    const text = event.results[0][0].transcript
+      .toLowerCase()
+      .replace(/[.,!?]/g, "")
+      .replace(/\s+/g, " ")
+      .trim();
 
     status.textContent = "Heard: " + text;
 
     let command = "";
+    let reply = "";
 
-    if (text === "jarvis open gauntlet")
+    if (text === "jarvis open gauntlet") {
       command = "OPEN";
-    else if (text === "jarvis close gauntlet")
+      reply = "Certainly, ma'am. Opening gauntlet.";
+    } else if (text === "jarvis close gauntlet") {
       command = "CLOSE";
+      reply = "Certainly, ma'am. Closing gauntlet.";
+    }
 
     if (!command) {
       status.textContent = "Command not recognised: " + text;
+      busy = false;
+      voiceButton.disabled = false;
       return;
     }
 
     try {
+      status.textContent = "JARVIS responding...";
+
+      await speak(reply);
+
       await characteristic.writeValueWithResponse(
         new TextEncoder().encode(command)
       );
+
       status.textContent = command + " REQUESTED";
-    } catch(e) {
-      status.textContent = "Send failed: " + e.message;
+    } catch (e) {
+      status.textContent = "Error: " + e.message;
+    } finally {
+      busy = false;
+      voiceButton.disabled = false;
     }
   };
 
-  recognition.onerror = e => {
-    status.textContent = "Microphone error: " + e.error;
+  recognition.onerror = event => {
+    status.textContent = "Microphone error: " + event.error;
+    busy = false;
+    voiceButton.disabled = false;
   };
 
-  recognition.start();
+  recognition.onend = () => {
+    if (busy && !voiceButton.disabled) {
+      busy = false;
+    }
+  };
+
+  try {
+    recognition.start();
+  } catch (e) {
+    status.textContent = "Recognition failed: " + e.message;
+    busy = false;
+    voiceButton.disabled = false;
+  }
 }
 </script>
 </body>
